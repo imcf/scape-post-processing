@@ -146,10 +146,11 @@ def run_crop():
 
 
 def stay_2d(event):
-    """There are still some issues with napari's 3D view for large files, so force 2D."""
-    if event.value == 3:
+    """3D needs whole channels in RAM; PlaneGuard refused the read, so switch back."""
+    big = any(isinstance(l.data, ometiff.PlaneGuard) and l.data.too_big for l in viewer.layers)
+    if event.value == 3 and big:
         viewer.dims.ndisplay = 2
-        show_warning("3D view disabled for large files")
+        show_warning(f"3D disabled: each channel is over {ometiff.PlaneGuard.max_bytes / 1e9:.0f} GB")
 
 
 viewer.dims.events.ndisplay.connect(stay_2d)
