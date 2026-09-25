@@ -32,9 +32,9 @@ def describe(path):
 
 
 class PlaneGuard:
-    """Lazy array proxy for napari: refuses reads spanning many planes (3D view, rolled/transposed axes)."""
+    """Lazy array proxy for napari: refuses reads above max_bytes (3D / rolled axes on big files)."""
 
-    max_planes = 8
+    max_bytes = 2e9  # per channel; small volumes can still go 3D
 
     def __init__(self, arr):
         self.arr, self.shape, self.dtype, self.ndim = (
@@ -44,13 +44,17 @@ class PlaneGuard:
             arr.ndim,
         )
 
+    @property
+    def too_big(self):
+        return self.arr.nbytes > self.max_bytes
+
     def __getitem__(self, idx):
         return PlaneGuard(self.arr[idx])  # still lazy
 
     def __array__(self, dtype=None, copy=None):
-        if self.arr.npartitions > self.max_planes:  # one partition = one TIFF plane
+        if self.too_big:
             raise MemoryError(
-                f"View needs {self.arr.npartitions} planes (whole file) - use 2D, Z-Y-X order"
+                f"View needs {self.arr.nbytes / 1e9:.1f} GB in RAM (limit {self.max_bytes / 1e9:.0f} GB)"
             )
         return np.asarray(self.arr.compute(), dtype=dtype)
 
