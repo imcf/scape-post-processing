@@ -18,7 +18,7 @@ from napari.utils.notifications import show_info, show_warning
 import ometiff
 
 viewer = napari.Viewer(title="SCAPE crop")
-state = {}  # current file: path, series, info, dims (axes without C)
+state = {}  # current file: path, series, info, dims (axes without C), scale
 
 src = FileEdit(label="OME-TIFF", filter="*.ome.tif*")
 # callable choices: napari re-evaluates dock combo boxes whenever layers change
@@ -51,26 +51,23 @@ def open_file(path):
 def load_series(i):
     info = state["all"][i]
     axes, dims = info["axes"], info["axes"].replace("C", "")
-    state.update(path=Path(src.value), series=i, info=info, dims=dims, z=None)
     scale = [info["scale"].get(a, 1) for a in dims]
     size = dict(zip(axes, info["shape"]))
+    state.update(path=Path(src.value), series=i, info=info, dims=dims, scale=scale, z=None)
 
     data = ometiff.open_lazy(state["path"], i)
-    # contrast from the middle plane of each channel (napari would otherwise use the full uint16 range)
-    mid = data[
-        tuple(
-            size["Z"] // 2 if a == "Z" else 0 if a == "T" else slice(None)
-            for a in axes[:-2]
-        )
-    ]
-    clims = [
-        np.percentile(p, (0.1, 99.9))
-        for p in (np.asarray(mid) if "C" in axes else [np.asarray(mid)])
-    ]
+    level = ometiff.pyramid_level(state["path"])
+    # contrast: LAS X histogram if present (no reads), else the middle plane of each channel
+    clims = ometiff.histo_contrast(state["path"], info["bits"])
+    if clims is None:
+        mid = data[tuple(size["Z"] // 2 if a == "Z" else 0 if a == "T" else slice(None) for a in axes[:-2])]
+        clims = ometiff.percentiles(np.asarray(mid), axes.replace("Z", "").replace("T", ""))
 
     viewer.layers.clear()
     viewer.add_image(
         data,
+        name="full res",
+        visible=level is None,  # hidden layers are not read; switch on for detail
         scale=scale,
         blending="additive",
         channel_axis=axes.index("C") if "C" in axes else None,
@@ -86,6 +83,31 @@ def load_series(i):
     viewer.dims.axis_labels = list(dims)
     zrange.max, zrange.value = size["Z"] - 1, (0, size["Z"] - 1)
     update_size()
+
+    if level is not None:
+        key = (state["path"], i)
+        worker = thread_worker(ometiff.load_level)(level, i, axes)
+        # ignore the result if the user switched file/series meanwhile
+        worker.returned.connect(lambda prev: add_preview(prev, level.name) if key == (state["path"], state["series"]) else None)
+        worker.start()
+        show_info(f"Loading preview {level.name} ...")
+
+
+def add_preview(prev, name):
+    """In-RAM pyramid level, scaled onto full-res coordinates."""
+    axes = state["info"]["axes"]
+    bins = [round(n / m) for a, n, m in zip(axes, state["info"]["shape"], prev.shape) if a != "C"]
+    clims = ometiff.percentiles(prev, axes, step=8)
+    viewer.add_image(
+        prev,
+        name=name,
+        scale=[s * b for s, b in zip(state["scale"], bins)],
+        translate=[s * (b - 1) / 2 for s, b in zip(state["scale"], bins)],  # bin centres
+        blending="additive",
+        channel_axis=axes.index("C") if "C" in axes else None,
+        contrast_limits=clims if "C" in axes else clims[0],
+    )
+    viewer.layers.move(viewer.layers.index("XY crop"), len(viewer.layers))  # keep crop box on top
 
 
 def crop_ranges():
@@ -132,7 +154,9 @@ def on_z(value):
 def run_crop():
     """Crop the current series to the rectangle and Z range, stream to disk."""
     ranges = crop_ranges()
-    tag = "_".join(f"{a.lower()}{lo}-{hi - 1}" for a, (lo, hi) in ranges.items())
+    if any(hi <= lo for lo, hi in ranges.values()):
+        return show_warning(f"Empty crop {ranges}: rectangle outside the image?")
+    tag ="_".join(f"{a.lower()}{lo}-{hi - 1}" for a, (lo, hi) in ranges.items())
     dst = (
         Path(out_dir.value)
         / f"{state['path'].name.removesuffix('.ome.tif')}_s{state['series']}_{tag}.ome.tif"
@@ -147,7 +171,7 @@ def run_crop():
 
 def stay_2d(event):
     """3D needs whole channels in RAM; PlaneGuard refused the read, so switch back."""
-    big = any(isinstance(l.data, ometiff.PlaneGuard) and l.data.too_big for l in viewer.layers)
+    big = any(l.visible and isinstance(l.data, ometiff.PlaneGuard) and l.data.too_big for l in viewer.layers)
     if event.value == 3 and big:
         viewer.dims.ndisplay = 2
         show_warning(f"3D disabled: each channel is over {ometiff.PlaneGuard.max_bytes / 1e9:.0f} GB")
