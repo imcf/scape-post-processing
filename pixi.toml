@@ -1,0 +1,19 @@
+[workspace]
+authors = ["Rohan Girish <r.rohangirish@unibas.ch>"]
+channels = ["conda-forge"]
+name = "scape-post-processing"
+platforms = ["linux-64", "win-64", "osx-arm64"]
+version = "0.1.0"
+
+[tasks]
+# async slicing keeps the UI responsive while planes stream from the share
+start = { cmd = "python scape_crop.py", env = { NAPARI_ASYNC = "1" } }
+
+[dependencies]
+python = "3.12.*"
+napari = ">=0.9.1,<0.10"
+tifffile = ">=2026.9.20,<2027"
+zarr = ">=3.4.0,<4"
+dask = ">=2026.8.0,<2027"
+pyside6 = ">=6.10.2,<7"
+liffile = ">=2026.7.14,<2027"
