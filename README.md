@@ -27,3 +27,14 @@ To undo the fix:
 ```bash
 pixi run fix-metadata path/to/file.ome.tif --restore
 ```
+
+### Without the rest of the repo
+
+The fix only needs `fix_ome_metadata.py` and tifffile. Download that one file and run it with
+`pixi exec`, which sets up a temporary environment with just tifffile:
+
+```bash
+pixi exec --spec tifffile python fix_ome_metadata.py path/to/Project001
+```
+
+`--apply`, `--positions` and `--restore` work the same way. Put quotes around paths with spaces.
