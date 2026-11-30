@@ -8,6 +8,7 @@ version = "0.1.0"
 [tasks]
 # async slicing keeps the UI responsive while planes stream from the share
 start = { cmd = "python scape_crop.py", env = { NAPARI_ASYNC = "1" } }
+fix-metadata = "python fix_ome_metadata.py"
 
 [dependencies]
 python = "3.12.*"
