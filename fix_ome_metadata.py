@@ -5,17 +5,20 @@ Only the header is changed, never the image data:
 - unique Pixels/Channel IDs per tile (Imaris merges duplicate IDs)
 - optional: the real tile positions from the LAS X .xlif (--positions)
 
-The original header is saved as <file>.ome-backup.xml before anything is written.
+--apply fixes the file in place and first saves the original header as <file>.ome-backup.xml.
+--copy writes a fixed copy as <name>_fixed.ome.tif and leaves the original untouched.
 
 Usage:
     pixi run fix-metadata path/to/project            # report only, changes nothing
     pixi run fix-metadata path/to/project --apply
+    pixi run fix-metadata path/to/project --copy
     pixi run fix-metadata path/to/project --apply --positions
     pixi run fix-metadata path/to/file.ome.tif --restore
 """
 
 import argparse
 import collections
+import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -32,6 +35,10 @@ def ome(tag):
 
 def backup_path(path):
     return path.with_name(path.name + ".ome-backup.xml")
+
+
+def copy_path(path):
+    return path.with_name(path.name.removesuffix(".ome.tif") + "_fixed.ome.tif")
 
 
 def find_files(path):
@@ -134,12 +141,52 @@ def write_header(path, xml):
     before = data_layout(path)
     tifffile.tiffcomment(path, comment=xml.encode("utf-8"), pageindex=0)
     if data_layout(path) != before:
-        raise RuntimeError(f"image data layout changed in {path}, restore with --restore")
+        raise RuntimeError(f"image data layout changed in {path}")
     if read_header(path) != xml:
-        raise RuntimeError(f"header did not read back correctly in {path}, restore with --restore")
+        raise RuntimeError(f"header did not read back correctly in {path}")
 
 
-def process(path, apply, positions):
+def to_xml(root):
+    return '<?xml version="1.0" encoding="UTF-8"?>' + ET.tostring(root, encoding="unicode")
+
+
+def fix_in_place(path, xml, root, tiles):
+    if backup_path(path).exists():
+        print(f"  ! {backup_path(path).name} already exists: run --restore first, then fix again")
+        return
+    backup_path(path).write_text(xml, encoding="utf-8")
+    fix(root, tiles)
+    write_header(path, to_xml(root))
+    print(f"  fixed, original header saved as {backup_path(path).name}")
+
+
+def fix_copy(path, root, tiles):
+    dst = copy_path(path)
+    if dst.exists():
+        print(f"  ! {dst.name} already exists, skipped")
+        return
+    size = path.stat().st_size
+    if size > shutil.disk_usage(path.parent).free:
+        print(f"  ! not enough disk space for a {size / 1e9:.1f} GB copy, skipped")
+        return
+
+    print(f"  copying {size / 1e9:.2f} GB to {dst.name} ...", flush=True)
+    try:
+        shutil.copyfile(path, dst)
+        fix(root, tiles)
+        # a header that names its own file must name the copy
+        for uuid in root.iter(ome("UUID")):
+            if uuid.get("FileName") == path.name:
+                uuid.set("FileName", dst.name)
+        write_header(dst, to_xml(root))
+    except BaseException:
+        dst.unlink(missing_ok=True)  # never leave a half-written copy behind
+        raise
+    print(f"  fixed copy saved as {dst.name}, original untouched")
+
+
+def process(path, mode, positions):
+    """Report problems; mode "apply" fixes in place, "copy" writes a fixed copy, None only reports."""
     print(f"\n{path.name}")
     xml = read_header(path)
     if xml is None:
@@ -168,17 +215,12 @@ def process(path, apply, positions):
     if not positions and all("stage position" in p for p in found):
         print("  OK for Imaris" if found else "  OK, nothing to fix")
         return
-    if not apply:
-        print("  -> run again with --apply to fix")
-        return
-    if backup_path(path).exists():
-        print(f"  ! {backup_path(path).name} already exists: run --restore first, then fix again")
-        return
-
-    backup_path(path).write_text(xml, encoding="utf-8")
-    fix(root, tiles)
-    write_header(path, '<?xml version="1.0" encoding="UTF-8"?>' + ET.tostring(root, encoding="unicode"))
-    print(f"  fixed, original header saved as {backup_path(path).name}")
+    if mode == "apply":
+        fix_in_place(path, xml, root, tiles)
+    elif mode == "copy":
+        fix_copy(path, root, tiles)
+    else:
+        print("  -> run again with --apply (fix in place) or --copy (fix a copy)")
 
 
 def restore(path):
@@ -194,9 +236,11 @@ def restore(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("path", type=Path, help="project folder or single .ome.tif")
-    parser.add_argument("--apply", action="store_true", help="write the fix (default: report only)")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--apply", action="store_true", help="fix the file in place (default: report only)")
+    action.add_argument("--copy", action="store_true", help="write a fixed copy, leave the original untouched")
+    action.add_argument("--restore", action="store_true", help="put the original header back from the backup")
     parser.add_argument("--positions", action="store_true", help="also write tile positions from the .xlif")
-    parser.add_argument("--restore", action="store_true", help="put the original header back from the backup")
     args = parser.parse_args()
 
     if not args.path.exists():
@@ -208,7 +252,8 @@ def main():
         if args.restore:
             restore(path)
         else:
-            process(path, args.apply, args.positions)
+            mode = "apply" if args.apply else "copy" if args.copy else None
+            process(path, mode, args.positions)
 
 
 if __name__ == "__main__":
