@@ -28,6 +28,18 @@ To undo the fix:
 pixi run fix-metadata path/to/file.ome.tif --restore
 ```
 
+### Fix a copy instead
+
+For smaller files you can keep the original completely untouched. `--copy` copies the file to
+`<name>_fixed.ome.tif` next to it and fixes the copy's header:
+
+```bash
+pixi run fix-metadata path/to/Project001 --copy
+```
+
+This needs as much free disk space as the original file. An existing `_fixed` copy is never overwritten.
+`--positions` works with `--copy` too.
+
 ### Without the rest of the repo
 
 The fix only needs `fix_ome_metadata.py` and tifffile. Download that one file and run it with
@@ -37,4 +49,4 @@ The fix only needs `fix_ome_metadata.py` and tifffile. Download that one file an
 pixi exec --spec tifffile python fix_ome_metadata.py path/to/Project001
 ```
 
-`--apply`, `--positions` and `--restore` work the same way. Put quotes around paths with spaces.
+`--apply`, `--copy`, `--positions` and `--restore` work the same way. Put quotes around paths with spaces.
