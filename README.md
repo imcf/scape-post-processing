@@ -1,15 +1,15 @@
 # scape-post-processing
 Helper code for the Leica SCAPE to post process resulting images.
 
-## Fix OME-TIFF metadata for Imaris
+## Fix OME-TIFF metadata
 
 Leica SCAPE OME-TIFF exports store voxel sizes in metres and reuse the same IDs for every tile.
-Imaris then opens them with a voxel size of 1 x 1 x 1 µm. `fix_ome_metadata.py` fixes the
+Imaris then fails to open the image directly as it needs the metadata to be in um. `fix_ome_metadata.py` fixes the
 header only; the image data is never touched.
 
 ## Run without the repo
 
-You only need one file and [pixi](https://pixi.sh) (already installed on the facility machines).
+You only need one file and [pixi](https://pixi.sh) (installed on IMCF machines).
 
 1. Download `fix_ome_metadata.py` from this repository and save it anywhere, for example in
    your Downloads folder. It does not have to be next to your data.
@@ -69,9 +69,3 @@ pixi run fix-metadata path/to/Project001
 ```
 
 The options are the same as above, for example `pixi run fix-metadata path/to/Project001 --apply`.
-
-The repo also contains a napari app to crop large OME-TIFFs without loading them into memory:
-
-```bash
-pixi run start
-```
